@@ -71,6 +71,7 @@ const INITIAL_PLAYER = { x: W / 2, y: H - 90, w: 36, h: 36, hp: 100, bulletTime:
 
 export default function MatrixGame() {
   const canvasRef = useRef(null);
+  const audioRef = useRef({ inited: false, ctx: null, master: null });
   const gameRef = useRef({
     state: "title",
     player: { ...INITIAL_PLAYER },
@@ -89,6 +90,29 @@ export default function MatrixGame() {
       opacity: 0.25 + Math.random() * 0.55,
     })),
   });
+
+  // Simple WebAudio sound engine (synthesized sounds — no assets required)
+  const initAudio = useCallback(() => {
+    if (audioRef.current.inited) return;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new Ctx();
+      const master = ctx.createGain(); master.gain.value = 0.18; master.connect(ctx.destination);
+      audioRef.current = { inited: true, ctx, master };
+    } catch (e) { audioRef.current.inited = false; }
+  }, []);
+
+  const playSound = useCallback((type) => {
+    const a = audioRef.current; if (!a || !a.inited) return;
+    const ctx = a.ctx; const master = a.master;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator(); const g = ctx.createGain();
+    o.connect(g); g.connect(master);
+    if (type === 'shoot') { o.type = 'square'; o.frequency.value = 820; g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.16, now + 0.01); g.gain.exponentialRampToValueAtTime(0.001, now + 0.14); o.start(now); o.stop(now + 0.16); }
+    else if (type === 'explode') { o.type = 'sawtooth'; o.frequency.setValueAtTime(240, now); o.frequency.exponentialRampToValueAtTime(80, now + 0.26); g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.28, now + 0.008); g.gain.exponentialRampToValueAtTime(0.001, now + 0.36); o.start(now); o.stop(now + 0.36); }
+    else if (type === 'hit') { o.type = 'sine'; o.frequency.setValueAtTime(140, now); o.frequency.linearRampToValueAtTime(60, now + 0.22); g.gain.setValueAtTime(0.0001, now); g.gain.linearRampToValueAtTime(0.22, now + 0.01); g.gain.linearRampToValueAtTime(0.001, now + 0.28); o.start(now); o.stop(now + 0.28); }
+    else if (type === 'levelup') { o.type = 'triangle'; o.frequency.setValueAtTime(560, now); o.frequency.exponentialRampToValueAtTime(980, now + 0.08); g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.26, now + 0.01); g.gain.exponentialRampToValueAtTime(0.001, now + 0.36); o.start(now); o.stop(now + 0.36); }
+  }, []);
 
   const animRef = useRef(null);
   const [ui, setUi] = useState({
@@ -117,6 +141,7 @@ export default function MatrixGame() {
     g.player.hp = Math.min(100, g.player.hp + 15);
     g.agentBullets = [];
     spawnParticles(W / 2, H / 2, NG.gold, 32);
+    try { playSound('levelup'); } catch (e) {}
   }, [spawnParticles]);
 
   const resetGame = useCallback(() => {
@@ -137,6 +162,9 @@ export default function MatrixGame() {
     const handleKey = (e) => {
       const g = gameRef.current;
       if (e.type === "keydown") {
+        // initialize audio on first user gesture
+        initAudio();
+        try { const ac = audioRef.current.ctx; if (ac && ac.state === 'suspended') ac.resume(); } catch (e) {}
         g.keys[e.code] = true;
         if (e.code === "Space" || e.code === "Enter") {
           if (g.state === "title" || g.state === "dead") { resetGame(); e.preventDefault(); }
@@ -198,6 +226,7 @@ export default function MatrixGame() {
             g.bullets.push({ x: g.player.x - 14, y: g.player.y - 8, vy: bspd * 0.95, id: Math.random() });
             g.bullets.push({ x: g.player.x + 14, y: g.player.y - 8, vy: bspd * 0.95, id: Math.random() });
           }
+          try { playSound('shoot'); } catch (e) {}
           g.bulletCooldown = slow ? fireCooldown * 0.4 : fireCooldown;
         }
 
@@ -246,6 +275,7 @@ export default function MatrixGame() {
                 spawnParticles(a.x, a.y, NG.brightGreen, 18);
                 const pts = 10 * g.level;
                 g.score += pts; g.levelScore += pts; g.glitch = 5;
+                try { playSound('explode'); } catch (e) {}
                 if (g.levelScore >= g.scoreForNext) triggerLevelUp(g);
                 return false;
               } else { spawnParticles(a.x, a.y, NG.gold, 6); }
@@ -259,7 +289,7 @@ export default function MatrixGame() {
           g.agentBullets = g.agentBullets.filter(b => {
             if (Math.abs(b.x - g.player.x) < 20 && Math.abs(b.y - g.player.y) < 20) {
               g.player.hp -= 8 + g.level; g.player.invincible = 40;
-              spawnParticles(g.player.x, g.player.y, NG.red, 10); g.glitch = 14;
+              spawnParticles(g.player.x, g.player.y, NG.red, 10); g.glitch = 14; try { playSound('hit'); } catch (e) {}
               if (g.player.hp <= 0) { g.state = "dead"; setUi(u => ({ ...u, state: "dead" })); }
               return false;
             }
@@ -271,7 +301,7 @@ export default function MatrixGame() {
           g.agents.forEach(a => {
             if (Math.abs(a.x - g.player.x) < 28 && Math.abs(a.y - g.player.y) < 28) {
               g.player.hp -= 5 + g.level * 0.5; g.player.invincible = 30; g.glitch = 10;
-              spawnParticles(g.player.x, g.player.y, NG.orange, 6);
+              spawnParticles(g.player.x, g.player.y, NG.orange, 6); try { playSound('hit'); } catch (e) {}
               if (g.player.hp <= 0) { g.state = "dead"; setUi(u => ({ ...u, state: "dead" })); }
             }
           });
